@@ -1,5 +1,5 @@
 #==============================================================================================
-# Created on: 11.2014 modfied 05.2026 Version: 1.6.8
+# Created on: 11.2014 modfied 05.2026 Version: 1.6.9
 # Created by: Sacha / sachathomet.ch & Contributers (see changelog at EOF)
 # File name: XA-and-XD-HealthCheck.ps1
 #
@@ -6099,10 +6099,11 @@ if($ShowDesktopTable -eq 1 ) {
 
         If ($IsUNCPathAccessible) {
           $PersonalityInfo = Get-PersonalityInfo -computername:$machineDNS
-          $wcdrive = "D"
+          $wcdrive = $PvsWriteCacheDrive
+          $WriteCacheMaxSizeInGB = $PVSWriteCacheMaxSizeInGB
           If ($PersonalityInfo.IsPVS -OR $PersonalityInfo.IsMCS) {
-            If ($PersonalityInfo.IsPVS ) { $wcdrive = $PvsWriteCacheDrive }
-            If ($PersonalityInfo.IsMCS ) { $wcdrive = $MCSIOWriteCacheDrive }
+            If ($PersonalityInfo.IsPVS ) { $wcdrive = $PvsWriteCacheDrive ; $WriteCacheMaxSizeInGB = $PVSWriteCacheMaxSizeInGB}
+            If ($PersonalityInfo.IsMCS ) { $wcdrive = $MCSIOWriteCacheDrive ; $WriteCacheMaxSizeInGB = $MCSIOWriteCacheMaxSizeInGB}
             $WriteCacheDriveInfo = Get-WriteCacheDriveInfo -computername:$machineDNS -IsPVS:$PersonalityInfo.IsPVS -IsMCS:$PersonalityInfo.IsMCS -wcdrive:$wcdrive -UseWinRM:$UseWinRM -FlagWCErrorAsWarning:$FlagWCErrorAsWarning
 
             If ($PersonalityInfo.IsPVS) {
@@ -6156,21 +6157,28 @@ if($ShowDesktopTable -eq 1 ) {
               if ($CacheDiskGB -lt ($WriteCacheMaxSizeInGB * 0.5)) {
                 # If the cache file is less than 50% the max size, flag as all good
                 "WriteCache file size is low" | LogMe
-                 $tests.vhdxSize_inGB = "SUCCESS", "{0:n3} GB" -f($CacheDiskGB)
+                $tests.vhdxSize_inGB = "SUCCESS", ("{0:n3} GB" -f($CacheDiskGB))
               }
               elseif ($CacheDiskGB -lt ($WriteCacheMaxSizeInGB * 0.8)) {
                 # If the cache file is less than 80% the max size, flag as a warning
                 "WriteCache file size moderate" | LogMe -display -warning
-                $tests.vhdxSize_inGB = "WARNING", "{0:n3} GB" -f($CacheDiskGB)
+                $tests.vhdxSize_inGB = "WARNING", ("{0:n3} GB" -f($CacheDiskGB))
                 $ErrorVDI = $ErrorVDI + 1
                 $IsSeverityWarningLevel = $True
               }
               else {
-                # WriteCache file is 80% or greater of the max size - flagged as a WARNING only (never ERROR)
-                "WriteCache file size is high" | LogMe -display -warning
-                $tests.vhdxSize_inGB = "WARNING", "{0:n3} GB" -f($CacheDiskGB)
+                If ($FlagWCErrorAsWarning) {
+                  # WriteCache file is 80% or greater of the max size - flagged as a WARNING only (never ERROR)
+                  "WriteCache file size is high" | LogMe -display -warning
+                  $tests.vhdxSize_inGB = "WARNING", ("{0:n3} GB" -f($CacheDiskGB))
+                  $IsSeverityWarningLevel = $True
+                } Else {
+                  # WriteCache file is 80% or greater of the max size - flagged as an ERROR
+                  "WriteCache file size is high" | LogMe -display -warning
+                  $tests.vhdxSize_inGB = "ERROR", ("{0:n3} GB" -f($CacheDiskGB))
+                  $IsSeverityErrorLevel = $True
+                }
                 $ErrorVDI = $ErrorVDI + 1
-                $IsSeverityWarningLevel = $True
               }
             } Else {
               $tests.vhdxSize_inGB = $WriteCacheDriveInfo.Output_For_HTML3, $WriteCacheDriveInfo.vhdxSize_inMB
@@ -6570,7 +6578,7 @@ if($ShowDesktopTable -eq 1 ) {
 
     # Column RegistrationState
     $RegState = $machine | ForEach-Object{ $_.RegistrationState }
-    if ($RegState -ne "Registered") {
+    if ($RegState -ne "Registered" -AND $RegState -ne "Initializing") {
       if ($Powered -eq "Off") {
         "RegistrationState: $RegState" | LogMe -display -progress
         $tests.RegState = "NEUTRAL", $RegState
@@ -6580,6 +6588,11 @@ if($ShowDesktopTable -eq 1 ) {
         $ErrorVDI = $ErrorVDI + 1
         $IsSeverityErrorLevel = $True
       }
+    } elseif ($RegState -eq "Initializing") {
+      "RegistrationState: $RegState" | LogMe -display -warning
+      $tests.RegState = "WARNING", $RegState
+      $ErrorVDI = $ErrorVDI + 1
+      $IsSeverityWarningLevel = $True
     } else {
       "RegistrationState: $RegState" | LogMe -display -progress
       $tests.RegState = "SUCCESS", $RegState
@@ -6640,10 +6653,15 @@ if($ShowDesktopTable -eq 1 ) {
       "VDAVersion: $VDAVersion" | LogMe -display -progress
       $tests.VDAVersion = "NEUTRAL", $VDAVersion
     } Else {
-      "VDAVersion: $VDAVersion" | LogMe -display -warning
-      $tests.VDAVersion = "WARNING", $VDAVersion
-      $ErrorVDI = $ErrorVDI + 1
-      $IsSeverityWarningLevel = $True
+      If ($RegState -eq "Unregistered" -AND $Powered -eq "Off" -AND [string]::IsNullOrWhiteSpace($VDAVersion)) {
+        "VDAVersion: not yet booted up and registered for the first time" | LogMe -display -progress
+        $tests.VDAVersion = "NEUTRAL", $VDAVersion
+      } Else {
+        "VDAVersion: $VDAVersion" | LogMe -display -warning
+        $tests.VDAVersion = "WARNING", $VDAVersion
+        $ErrorVDI = $ErrorVDI + 1
+        $IsSeverityWarningLevel = $True
+      }
     }
 
     # Column AssociatedUserNames
@@ -7104,10 +7122,11 @@ if($ShowXenAppTable -eq 1 ) {
 
         If ($IsUNCPathAccessible) {
           $PersonalityInfo = Get-PersonalityInfo -computername:$machineDNS
-          $wcdrive = "D"
+          $wcdrive = $PvsWriteCacheDrive
+          $WriteCacheMaxSizeInGB = $PVSWriteCacheMaxSizeInGB
           If ($PersonalityInfo.IsPVS -OR $PersonalityInfo.IsMCS) {
-            If ($PersonalityInfo.IsPVS ) { $wcdrive = $PvsWriteCacheDrive }
-            If ($PersonalityInfo.IsMCS ) { $wcdrive = $MCSIOWriteCacheDrive }
+            If ($PersonalityInfo.IsPVS ) { $wcdrive = $PvsWriteCacheDrive ; $WriteCacheMaxSizeInGB = $PVSWriteCacheMaxSizeInGB}
+            If ($PersonalityInfo.IsMCS ) { $wcdrive = $MCSIOWriteCacheDrive ; $WriteCacheMaxSizeInGB = $MCSIOWriteCacheMaxSizeInGB}
             $WriteCacheDriveInfo = Get-WriteCacheDriveInfo -computername:$machineDNS -IsPVS:$PersonalityInfo.IsPVS -IsMCS:$PersonalityInfo.IsMCS -wcdrive:$wcdrive -UseWinRM:$UseWinRM -FlagWCErrorAsWarning:$FlagWCErrorAsWarning
 
             If ($PersonalityInfo.IsPVS) {
@@ -7171,11 +7190,18 @@ if($ShowXenAppTable -eq 1 ) {
                 $IsSeverityWarningLevel = $True
               }
               else {
-                # WriteCache file is 80% or greater of the max size - flagged as a WARNING only (never ERROR)
-                "WriteCache file size is high" | LogMe -display -warning
-                $tests.vhdxSize_inGB = "WARNING", ("{0:n3} GB" -f($CacheDiskGB))
+                If ($FlagWCErrorAsWarning) {
+                  # WriteCache file is 80% or greater of the max size - flagged as a WARNING only (never ERROR)
+                  "WriteCache file size is high" | LogMe -display -warning
+                  $tests.vhdxSize_inGB = "WARNING", ("{0:n3} GB" -f($CacheDiskGB))
+                  $IsSeverityWarningLevel = $True
+                } Else {
+                  # WriteCache file is 80% or greater of the max size - flagged as an ERROR
+                  "WriteCache file size is high" | LogMe -display -warning
+                  $tests.vhdxSize_inGB = "ERROR", ("{0:n3} GB" -f($CacheDiskGB))
+                  $IsSeverityErrorLevel = $True
+                }
                 $ErrorXA = $ErrorXA + 1
-                $IsSeverityWarningLevel = $True
               }
             } Else {
               $tests.vhdxSize_inGB = $WriteCacheDriveInfo.Output_For_HTML3, $WriteCacheDriveInfo.vhdxSize_inMB
@@ -7557,7 +7583,7 @@ if($ShowXenAppTable -eq 1 ) {
   
     # Column RegistrationState
     $RegState = $XAmachine| ForEach-Object{ $_.RegistrationState }
-    if ($RegState -ne "Registered") {
+    if ($RegState -ne "Registered" -AND $RegState -ne "Initializing") {
       if ($Powered -eq "Off") {
         "RegistrationState: $RegState" | LogMe -display -progress
         $tests.RegState = "NEUTRAL", $RegState
@@ -7567,6 +7593,11 @@ if($ShowXenAppTable -eq 1 ) {
         $ErrorXA = $ErrorXA + 1
         $IsSeverityErrorLevel = $True
       }
+    } elseif ($RegState -eq "Initializing") {
+      "RegistrationState: $RegState" | LogMe -display -warning
+      $tests.RegState = "WARNING", $RegState
+      $ErrorXA = $ErrorXA + 1
+      $IsSeverityWarningLevel = $True
     } else {
       "RegistrationState: $RegState" | LogMe -display -progress
       $tests.RegState = "SUCCESS", $RegState
@@ -7622,10 +7653,15 @@ if($ShowXenAppTable -eq 1 ) {
       "VDAVersion: $VDAVersion" | LogMe -display -progress
       $tests.VDAVersion = "NEUTRAL", $VDAVersion
     } Else {
-      "VDAVersion: $VDAVersion" | LogMe -display -warning
-      $tests.VDAVersion = "WARNING", $VDAVersion
-      $ErrorXA = $ErrorXA + 1
-      $IsSeverityWarningLevel = $True
+      If ($RegState -eq "Unregistered" -AND $Powered -eq "Off" -AND [string]::IsNullOrWhiteSpace($VDAVersion)) {
+        "VDAVersion: not yet booted up and registered for the first time" | LogMe -display -progress
+        $tests.VDAVersion = "NEUTRAL", $VDAVersion
+      } Else {
+        "VDAVersion: $VDAVersion" | LogMe -display -warning
+        $tests.VDAVersion = "WARNING", $VDAVersion
+        $ErrorXA = $ErrorXA + 1
+        $IsSeverityWarningLevel = $True
+      }
     }
 
     # Column HostedOn - v1.4.4 Lines
@@ -8888,6 +8924,13 @@ If ($UseRunspace) {
 #            This was to deal with conflicting requirements for the usage of this function. Then we get the best of both worlds without needing to hardcode either scenario.
 #          - Added the FlagWCErrorAsWarning variable to the Backward compatibility section in the case where someone has not updated their xml file.
 #          - Further code cleanups for the EDTMTU output.
+# - 1.6.9, by Jeremy Saunders (jeremy@jhouseconsulting.com)
+#          - If Registration State is Initializing mark as WARNING instead of ERROR. Typically it should be okay, but worth checking in case it is actually stuck in the Initializing state.
+#          - If Registration State is Unregistered and Power State is Off and VDAVersion is null or empty, mark VDA version as NORMAL instaead of WARNING with an empty value, as it is a new
+#            machine that has not yet booted up and registered for the first time.
+#          - Fixed a syntax error with the $tests.vhdxSize_inGB in the VDI section that was not displaying the value in the HTML output.
+#          - Renamed the WriteCacheMaxSizeInGB variable to PVSWriteCacheMaxSizeInGB in the XML file and added a MCSIOWriteCacheMaxSizeInGB variable. Updated the code accordingly. It makes sense
+#            to separate them as the implementations of PVS (vdiskdif.vhdx) and MCSIO (mcsdif.vhdx) write cache can be allowed to grow to different sizes.
 #
 # ==CURRENT KNOWN ISSUES AND/OR LIMITATIONS ==
 # - Any functions that use the Invoke-Command cmdlet "may" cause the script to wait indefinitely when run against an unhealthy machine. This is due to the known timeout issue with this cmdlet.
