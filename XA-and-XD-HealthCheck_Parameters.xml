@@ -466,9 +466,16 @@
 			<Scope>Script</Scope>
 		</Variable>
 		<Variable>
-			<!-- Maximum size of the local PVS (vdiskdif.vhdx) and MCSIO (mcsdif.vhdx) write cache file -->
-			<Name>WriteCacheMaxSizeInGB</Name>
-			<Value>15</Value> <!-- size in GB -->
+			<!-- Maximum size of the local PVS (vdiskdif.vhdx) write cache file -->
+			<Name>PVSWriteCacheMaxSizeInGB</Name>
+			<Value>40</Value> <!-- size in GB -->
+			<Type>[long]</Type>
+			<Scope>Script</Scope>
+		</Variable>
+		<Variable>
+			<!-- Maximum size of the local MCSIO (mcsdif.vhdx) write cache file -->
+			<Name>MCSIOWriteCacheMaxSizeInGB</Name>
+			<Value>80</Value> <!-- size in GB -->
 			<Type>[long]</Type>
 			<Scope>Script</Scope>
 		</Variable>
